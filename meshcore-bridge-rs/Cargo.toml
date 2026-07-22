@@ -1,0 +1,18 @@
+[package]
+name = "meshcore-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "HTTP bridge between Response Creator and a MeshCore radio, ported from meshcore_bridge.py"
+license = "MIT"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+tower-http = { version = "0.5", features = ["cors"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+meshcore-rs = "0.1"
+hex = "0.4"
+anyhow = "1"
