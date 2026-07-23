@@ -2,9 +2,12 @@ name: Release builds
 on:
   push:
     tags: ["v*"]
+permissions:
+  contents: write
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -27,4 +30,4 @@ jobs:
       - run: cargo build --release --target ${{ matrix.target }}
       - uses: softprops/action-gh-release@v2
         with:
-          files: meshcore-bridge-rs/target/${{ matrix.target }}/release/meshcore_bridge*
+          files: meshcore-bridge-rs/target/${{ matrix.target }}/release/meshcore-bridge*
