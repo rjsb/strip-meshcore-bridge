@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use meshcore_rs::commands::Destination;
 use meshcore_rs::events::{ChannelMessage, Contact, ContactMessage, EventPayload, EventType};
@@ -16,20 +15,10 @@ const MAX_QUEUED_MESSAGES: usize = 50;
 pub async fn connect_radio(state: Arc<AppState>, device: String) {
     log(&format!("Connecting to MeshCore radio on {device}..."));
 
-    // meshcore-rs's MeshCore::serial() opens the port internally and never
-    // exposes it, so we can't assert DTR/RTS on the handle it actually uses.
-    // As a best-effort nudge for USB CDC-ACM radios that need DTR high before
-    // they'll stream data, briefly open the same path ourselves first.
-    // Caveat: on some platforms (e.g. Linux ttys with HUPCL set) DTR can drop
-    // again the moment this handle closes, before meshcore-rs opens its own -
-    // if the radio still doesn't respond, this needs to move inside
-    // meshcore-rs's own open_native_async() call instead (i.e. a fork).
-    if let Err(e) = assert_dtr_rts(&device) {
-        log(&format!("Warning: could not assert DTR/RTS on {device}: {e}"));
-    } else {
-        tokio::time::sleep(Duration::from_millis(150)).await;
-    }
-
+    // DTR/RTS assertion is handled inside meshcore-rs (dtr-fix fork):
+    // pyserial-equivalent behavior, applied to the handle the protocol
+    // actually uses.
+    
     let mc = match MeshCore::serial(&device, BAUD_RATE).await {
         Ok(mc) => mc,
         Err(e) => {
@@ -87,15 +76,6 @@ pub async fn connect_radio(state: Arc<AppState>, device: String) {
     log("Ready - listening for messages");
 
     *state.mc.lock().await = Some(mc);
-}
-
-fn assert_dtr_rts(device: &str) -> Result<(), serialport::Error> {
-    let mut port = serialport::new(device, BAUD_RATE)
-        .timeout(Duration::from_millis(500))
-        .open()?;
-    port.write_data_terminal_ready(true)?;
-    port.write_request_to_send(true)?;
-    Ok(())
 }
 
 async fn handle_contact_message(state: Arc<AppState>, mc: Arc<MeshCore>, cm: ContactMessage) {
