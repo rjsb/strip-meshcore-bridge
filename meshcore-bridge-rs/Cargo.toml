@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-meshcore-rs = "0.1"
+meshcore-rs = { git = "https://github.com/rjsb/meshcore-rs", branch = "dtr-fix", default-features = false, features = ["serial", "tcp"] }
 hex = "0.4"
 anyhow = "1"
 serialport = "4"
