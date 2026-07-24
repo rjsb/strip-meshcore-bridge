@@ -31,6 +31,13 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }}
         env:
           RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
+      - name: Rename binary per target
+        shell: bash
+        run: |
+          EXT=""
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then EXT=".exe"; fi
+          cp "target/${{ matrix.target }}/release/meshcore-bridge${EXT}" \
+             "meshcore-bridge-${{ matrix.target }}${EXT}"
       - uses: softprops/action-gh-release@v2
         with:
-          files: meshcore-bridge-rs/target/${{ matrix.target }}/release/meshcore-bridge*
+          files: meshcore-bridge-rs/meshcore-bridge-${{ matrix.target }}*
