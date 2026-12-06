@@ -48,20 +48,30 @@ cleanly against musl in your environment, since that wasn't tested here.
 ./meshcore-bridge --port 5199 --device /dev/cu.usbmodemXXXX  # macOS
 ```
 
-`--device` has no cross-platform default (unlike the Python script's
-`/dev/ttyACM0` default, which only made sense on Linux); it's required on
-Windows/Mac and defaults to `/dev/ttyACM0` only on Linux. `--logging verbose`
-mirrors the Python script's verbose flag.
+Device selection, in order: `--device` if given; otherwise the last device
+that connected successfully (saved as `meshcore-bridge.json` next to the
+executable, updated after every successful connect); otherwise the first
+detected serial port. The HTTP server starts and stays up even if the radio
+fails to connect. Switch ports at runtime with `POST /api/connect`.
 
-## HTTP API (unchanged from meshcore_bridge.py)
+The default browser is opened at `http://localhost:<port>` when the server
+starts; pass `--no-browser` to suppress this. `--logging verbose` mirrors the
+Python script's verbose flag.
+
+## HTTP API
+
+`/api/ports`, `/api/connect` and the `device` status field are additions;
+the rest is unchanged from meshcore_bridge.py.
 
 | Endpoint | Method | Notes |
 |---|---|---|
-| `/api/status` | GET | `{connected, error, contactCount, queuedMessages}` |
+| `/api/status` | GET | `{connected, error, contactCount, queuedMessages, device}`; `device` is the current or last-tried port (`""` if none) |
 | `/api/nodes` | GET | `{<key>: {name, pubkey, type}}` — same shape `fetchMeshcoreNodes()` in Response_Creator.html expects |
 | `/api/send` | POST | `{message, destination}` → `{ok, message, length}` or `{ok:false, error}` |
 | `/api/receive` | GET | Drains and returns queued `{from, text, timestamp}` messages |
 | `/api/refresh` | POST | Re-fetches contacts from the radio |
+| `/api/ports` | GET | `{ok:true, ports:[...]}`. Linux lists `/dev/ttyACM*` and `/dev/ttyUSB*`; Windows/macOS use serialport enumeration |
+| `/api/connect` | POST | `{device}` → drops the current connection and connects to `device`; returns the `/api/status` JSON, or 503 `{ok:false, error}` |
 
 CORS is restricted the same way as the just-patched Python bridge: the
 `Access-Control-Allow-Origin` header is only reflected for `null` (a page

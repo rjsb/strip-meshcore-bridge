@@ -16,3 +16,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 meshcore-rs = { git = "https://github.com/rjsb/meshcore-rs", branch = "dtr-fix", default-features = false, features = ["serial", "tcp"] }
 hex = "0.4"
 anyhow = "1"
+
+# Port enumeration on Windows/macOS. Linux lists /dev directly instead (see
+# src/ports.rs): the musl release build can't use libudev enumeration.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+serialport = { version = "4", default-features = false }

@@ -7,7 +7,8 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::radio::{refresh_contacts, resolve_and_send};
+use crate::ports::list_ports;
+use crate::radio::{connect_radio, refresh_contacts, resolve_and_send};
 use crate::state::{AppState, ContactInfo};
 
 #[derive(Deserialize)]
@@ -18,17 +19,55 @@ pub struct SendRequest {
     destination: String,
 }
 
-pub async fn api_status(State(state): State<Arc<AppState>>) -> Json<Value> {
+#[derive(Deserialize)]
+pub struct ConnectRequest {
+    #[serde(default)]
+    device: String,
+}
+
+fn error(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({"ok": false, "error": msg.into()})))
+}
+
+async fn status_json(state: &AppState) -> Value {
     let connected = state.mc.lock().await.is_some();
     let last_error = state.last_error.lock().await.clone();
     let contact_count = state.contacts_db.lock().await.len();
     let queued = state.received_queue.lock().await.len();
-    Json(json!({
+    let device = state.device.lock().await.clone();
+    json!({
         "connected": connected,
         "error": if connected { String::new() } else { last_error },
         "contactCount": contact_count,
         "queuedMessages": queued,
-    }))
+        "device": device,
+    })
+}
+
+pub async fn api_status(State(state): State<Arc<AppState>>) -> Json<Value> {
+    Json(status_json(&state).await)
+}
+
+pub async fn api_ports() -> (StatusCode, Json<Value>) {
+    match tokio::task::spawn_blocking(list_ports).await {
+        Ok(Ok(ports)) => (StatusCode::OK, Json(json!({"ok": true, "ports": ports}))),
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, format!("Port listing failed: {e}")),
+    }
+}
+
+pub async fn api_connect(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ConnectRequest>,
+) -> (StatusCode, Json<Value>) {
+    let device = body.device.trim();
+    if device.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "Device is required");
+    }
+    match connect_radio(&state, device).await {
+        Ok(()) => (StatusCode::OK, Json(status_json(&state).await)),
+        Err(e) => error(StatusCode::SERVICE_UNAVAILABLE, e),
+    }
 }
 
 pub async fn api_nodes(State(state): State<Arc<AppState>>) -> Json<HashMap<String, ContactInfo>> {
@@ -84,7 +123,8 @@ pub async fn api_refresh(State(state): State<Arc<AppState>>) -> (StatusCode, Jso
             Json(json!({"ok": false, "error": "Radio not connected"})),
         );
     };
-    refresh_contacts(&state, &mc).await;
+    // Errors are logged; the response reports the (unchanged) count as before.
+    let _ = refresh_contacts(&state, &mc).await;
     let count = state.contacts_db.lock().await.len();
     (StatusCode::OK, Json(json!({"ok": true, "contactCount": count})))
 }

@@ -1,85 +1,165 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use meshcore_rs::commands::Destination;
 use meshcore_rs::events::{ChannelMessage, Contact, ContactMessage, EventPayload, EventType};
 use meshcore_rs::MeshCore;
 
-use crate::log;
+use crate::{config, log};
 use crate::state::{AppState, ContactInfo, ReceivedMessage};
 
 const BAUD_RATE: u32 = 115_200;
 const DEFAULT_MAX_CHANNELS: u8 = 8;
 const MAX_QUEUED_MESSAGES: usize = 50;
+const APPSTART_ATTEMPTS: u32 = 2;
 
-pub async fn connect_radio(state: Arc<AppState>, device: String) {
+/// Drop any existing connection, then connect to `device`, refresh contacts
+/// and subscribe to incoming messages. On success the device is saved as the
+/// default for next startup. On failure `state.mc` stays `None` and the error
+/// is recorded in `state.last_error` (and returned).
+pub async fn connect_radio(state: &Arc<AppState>, device: &str) -> Result<(), String> {
+    let _guard = state.connect_lock.lock().await;
+    disconnect_radio(state).await;
+
+    *state.device.lock().await = device.to_string();
+    *state.last_error.lock().await = String::new();
     log(&format!("Connecting to MeshCore radio on {device}..."));
 
     // DTR/RTS assertion is handled inside meshcore-rs (dtr-fix fork):
     // pyserial-equivalent behavior, applied to the handle the protocol
     // actually uses.
-    
-    let mc = match MeshCore::serial(&device, BAUD_RATE).await {
-        Ok(mc) => mc,
-        Err(e) => {
-            *state.last_error.lock().await = e.to_string();
-            log(&format!("Failed to connect: {e}"));
-            println!();
-            println!("  Troubleshooting:");
-            println!("  1. Is the radio connected via USB?");
-            println!("  2. Is it flashed with USB Companion firmware? (not BLE)");
-            println!(
-                "  3. Try passing --device explicitly (e.g. COM3 on Windows, /dev/cu.usbmodemXXXX on Mac, /dev/ttyACM0 on Linux)"
-            );
-            println!("  4. On Linux: sudo usermod -a -G dialout $USER");
-            return;
-        }
+    let mc = match MeshCore::serial(device, BAUD_RATE).await {
+        Ok(mc) => Arc::new(mc),
+        Err(e) => return Err(connect_failed(state, e.to_string()).await),
     };
+    log("Port opened, waiting for radio...");
+
+    // An open port is not a radio: a legacy COM1 or an unrelated USB serial
+    // device opens fine but never answers. Only count the connection once
+    // the radio has answered APPSTART and returned its contact list.
+    if let Err(msg) = handshake(state, &mc, device).await {
+        let _ = mc.disconnect().await;
+        return Err(connect_failed(state, msg).await);
+    }
     log("Connected successfully");
-    let mc = Arc::new(mc);
 
-    if let Ok(info) = mc.commands().lock().await.send_device_query().await {
-        log(&format!(
-            "Device: {} {}",
-            info.model.clone().unwrap_or_default(),
-            info.version.clone().unwrap_or_default()
-        ));
-        *state.max_channels.lock().await = info.max_channels.unwrap_or(DEFAULT_MAX_CHANNELS);
-    }
-
-    refresh_contacts(&state, &mc).await;
-
+    let mut subs = Vec::new();
     {
         let state = state.clone();
-        let mc_for_lookup = mc.clone();
-        mc.subscribe(EventType::ContactMsgRecv, HashMap::new(), move |event| {
-            if let EventPayload::ContactMessage(cm) = event.payload {
-                let state = state.clone();
-                let mc_for_lookup = mc_for_lookup.clone();
-                tokio::spawn(async move { handle_contact_message(state, mc_for_lookup, cm).await });
-            }
-        })
-        .await;
+        // Weak, not Arc: the dispatcher owns this callback, so a strong
+        // reference back to the MeshCore would keep it alive forever.
+        let mc_for_lookup = Arc::downgrade(&mc);
+        subs.push(
+            mc.subscribe(EventType::ContactMsgRecv, HashMap::new(), move |event| {
+                if let EventPayload::ContactMessage(cm) = event.payload {
+                    let state = state.clone();
+                    let mc_for_lookup = mc_for_lookup.clone();
+                    tokio::spawn(async move {
+                        handle_contact_message(state, mc_for_lookup, cm).await
+                    });
+                }
+            })
+            .await,
+        );
     }
     {
         let state = state.clone();
-        mc.subscribe(EventType::ChannelMsgRecv, HashMap::new(), move |event| {
-            if let EventPayload::ChannelMessage(cm) = event.payload {
-                let state = state.clone();
-                tokio::spawn(async move { handle_channel_message(state, cm).await });
-            }
-        })
-        .await;
+        subs.push(
+            mc.subscribe(EventType::ChannelMsgRecv, HashMap::new(), move |event| {
+                if let EventPayload::ChannelMessage(cm) = event.payload {
+                    let state = state.clone();
+                    tokio::spawn(async move { handle_channel_message(state, cm).await });
+                }
+            })
+            .await,
+        );
     }
+    *state.subscriptions.lock().await = subs;
 
     mc.start_auto_message_fetching().await;
     log("Ready - listening for messages");
 
     *state.mc.lock().await = Some(mc);
+    config::save_device(device);
+    Ok(())
 }
 
-async fn handle_contact_message(state: Arc<AppState>, mc: Arc<MeshCore>, cm: ContactMessage) {
-    let sender = match mc.get_contact_by_prefix(&cm.sender_prefix).await {
+/// APPSTART (with one retry, since a radio that resets when the port opens can
+/// miss the first command), optional device query, then the contact list.
+async fn handshake(state: &Arc<AppState>, mc: &MeshCore, device: &str) -> Result<(), String> {
+    let mut answered = false;
+    for attempt in 1..=APPSTART_ATTEMPTS {
+        match mc.commands().lock().await.send_appstart().await {
+            Ok(_) => {
+                answered = true;
+                break;
+            }
+            Err(e) => log(&format!("APPSTART attempt {attempt}/{APPSTART_ATTEMPTS} failed: {e}")),
+        }
+    }
+    if !answered {
+        return Err(format!("No response from a MeshCore radio on {device}"));
+    }
+
+    match mc.commands().lock().await.send_device_query().await {
+        Ok(info) => {
+            log(&format!(
+                "Device: {} {}",
+                info.model.clone().unwrap_or_default(),
+                info.version.clone().unwrap_or_default()
+            ));
+            *state.max_channels.lock().await = info.max_channels.unwrap_or(DEFAULT_MAX_CHANNELS);
+        }
+        // Not fatal: the radio already answered APPSTART. Channel-name lookup
+        // falls back to the default channel count.
+        Err(e) => log(&format!("Device query failed: {e}")),
+    }
+
+    refresh_contacts(state, mc)
+        .await
+        .map_err(|e| format!("MeshCore radio on {device} did not return its contacts: {e}"))
+}
+
+/// Record and log a failed connect; returns the message for the caller.
+async fn connect_failed(state: &Arc<AppState>, msg: String) -> String {
+    *state.last_error.lock().await = msg.clone();
+    log(&format!("Failed to connect: {msg}"));
+    println!();
+    println!("  Troubleshooting:");
+    println!("  1. Is the radio connected via USB?");
+    println!("  2. Is it flashed with USB Companion firmware? (not BLE)");
+    println!(
+        "  3. Try another port (GET /api/ports, POST /api/connect) or pass --device explicitly (e.g. COM3 on Windows, /dev/cu.usbmodemXXXX on Mac, /dev/ttyACM0 on Linux)"
+    );
+    println!("  4. On Linux: sudo usermod -a -G dialout $USER");
+    msg
+}
+
+/// Tear down the current connection, if any: unsubscribe, stop auto-fetch,
+/// and abort the serial read/write tasks so the port is released.
+async fn disconnect_radio(state: &Arc<AppState>) {
+    let old = state.mc.lock().await.take();
+    let subs: Vec<_> = state.subscriptions.lock().await.drain(..).collect();
+    for sub in subs {
+        sub.unsubscribe().await;
+    }
+    if let Some(mc) = old {
+        log("Disconnecting from radio");
+        mc.stop_auto_message_fetching().await;
+        let _ = mc.disconnect().await;
+        // Aborted tasks drop their port handles asynchronously; give them a
+        // moment so reopening the same device doesn't hit "port busy".
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+async fn handle_contact_message(state: Arc<AppState>, mc: Weak<MeshCore>, cm: ContactMessage) {
+    let contact = match mc.upgrade() {
+        Some(mc) => mc.get_contact_by_prefix(&cm.sender_prefix).await,
+        None => None,
+    };
+    let sender = match contact {
         Some(c) if !c.adv_name.is_empty() => c.adv_name,
         _ => hex::encode(cm.sender_prefix).chars().take(8).collect(),
     };
@@ -114,10 +194,12 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
-pub async fn refresh_contacts(state: &Arc<AppState>, mc: &MeshCore) {
+/// Fetch contacts into `contacts_db` and `meshcore_nodes.json`. On error the
+/// existing list is left untouched.
+pub async fn refresh_contacts(state: &Arc<AppState>, mc: &MeshCore) -> Result<(), String> {
     if let Err(e) = mc.ensure_contacts().await {
         log(&format!("Error refreshing contacts: {e}"));
-        return;
+        return Err(e.to_string());
     }
     let contacts = mc.contacts().await;
     let mut db = HashMap::new();
@@ -138,6 +220,7 @@ pub async fn refresh_contacts(state: &Arc<AppState>, mc: &MeshCore) {
     if let Ok(json) = serde_json::to_string_pretty(&db) {
         let _ = tokio::fs::write(&state.node_db_file, json).await;
     }
+    Ok(())
 }
 
 /// Equivalent of the Python bridge's send_message()/send_to_channel(): resolve

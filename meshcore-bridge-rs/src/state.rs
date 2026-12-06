@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use meshcore_rs::events::Subscription;
 use meshcore_rs::MeshCore;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -23,6 +24,12 @@ pub struct ReceivedMessage {
 
 pub struct AppState {
     pub mc: Mutex<Option<Arc<MeshCore>>>,
+    /// Current or last-tried serial port ("" if none tried yet).
+    pub device: Mutex<String>,
+    /// Serializes connect/reconnect so two /api/connect calls can't race.
+    pub connect_lock: Mutex<()>,
+    /// Message subscriptions on the current connection, dropped on reconnect.
+    pub subscriptions: Mutex<Vec<Subscription>>,
     pub last_error: Mutex<String>,
     pub contacts_db: Mutex<HashMap<String, ContactInfo>>,
     pub received_queue: Mutex<Vec<ReceivedMessage>>,
@@ -41,6 +48,9 @@ impl AppState {
     ) -> Self {
         Self {
             mc: Mutex::new(None),
+            device: Mutex::new(String::new()),
+            connect_lock: Mutex::new(()),
+            subscriptions: Mutex::new(Vec::new()),
             last_error: Mutex::new(String::new()),
             contacts_db: Mutex::new(contacts_db),
             received_queue: Mutex::new(Vec::new()),
