@@ -29,7 +29,9 @@ cargo test        # exercises the CORS origin-matching logic
 
 1. Push this directory to a GitHub repository.
 2. Push a tag like `v0.1.0` (`git tag v0.1.0 && git push origin v0.1.0`), or
-   run the workflow manually from the Actions tab (workflow_dispatch).
+   run the workflow manually from the Actions tab (workflow_dispatch). A manual
+   run attaches the binaries to the run as downloadable artifacts instead of
+   publishing a release.
 3. `.github/workflows/release.yml` builds five binaries (Linux x86_64, Windows
    x86_64, Windows 7 32-bit, macOS x86_64, macOS arm64) and, on a tag push,
    attaches them to a GitHub Release.

@@ -2,6 +2,9 @@ name: Release builds
 on:
   push:
     tags: ["v*"]
+  # Manual runs build every binary and attach them to the run as workflow
+  # artifacts instead of publishing a release.
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -38,9 +41,15 @@ jobs:
           if [ "${{ matrix.os }}" = "windows-latest" ]; then EXT=".exe"; fi
           cp "target/${{ matrix.target }}/release/meshcore-bridge${EXT}" \
              "meshcore-bridge-${{ matrix.target }}${EXT}"
-      - uses: softprops/action-gh-release@v3
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
         with:
           files: meshcore-bridge-rs/meshcore-bridge-${{ matrix.target }}*
+      - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: meshcore-bridge-${{ matrix.target }}
+          path: meshcore-bridge-rs/meshcore-bridge-${{ matrix.target }}*
 
   # 32-bit Windows 7 build. Stable Rust's std needs Windows 10, so this uses
   # the Tier-3 i686-win7-windows-gnu target, which requires nightly and
@@ -65,6 +74,12 @@ jobs:
         run: |
           i686-w64-mingw32-strip -o "meshcore-bridge-$TARGET.exe" \
             "target/$TARGET/release/meshcore-bridge.exe"
-      - uses: softprops/action-gh-release@v3
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v3
         with:
           files: meshcore-bridge-rs/meshcore-bridge-i686-win7-windows-gnu.exe
+      - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: meshcore-bridge-i686-win7-windows-gnu
+          path: meshcore-bridge-rs/meshcore-bridge-i686-win7-windows-gnu.exe
