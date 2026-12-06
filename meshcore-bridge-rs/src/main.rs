@@ -29,6 +29,7 @@ enum LogLevel {
 #[derive(Parser, Debug)]
 #[command(
     name = "meshcore-bridge",
+    version,
     about = "HTTP bridge between Response Creator and a MeshCore radio"
 )]
 struct Args {
