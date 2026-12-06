@@ -30,9 +30,14 @@ cargo test        # exercises the CORS origin-matching logic
 1. Push this directory to a GitHub repository.
 2. Push a tag like `v0.1.0` (`git tag v0.1.0 && git push origin v0.1.0`), or
    run the workflow manually from the Actions tab (workflow_dispatch).
-3. `.github/workflows/build.yml` builds four binaries (Linux x86_64, Windows
-   x86_64, macOS x86_64, macOS arm64) and, on a tag push, attaches them to a
-   GitHub Release.
+3. `.github/workflows/release.yml` builds five binaries (Linux x86_64, Windows
+   x86_64, Windows 7 32-bit, macOS x86_64, macOS arm64) and, on a tag push,
+   attaches them to a GitHub Release.
+
+The Windows x86_64 build needs Windows 10 or later (a requirement of Rust's
+standard library). For Windows 7, use `meshcore-bridge-i686-win7-windows-gnu.exe`,
+which is built with nightly Rust for the Tier-3 `i686-win7-windows-gnu` target
+and runs on both 32-bit and 64-bit Windows 7.
 
 The Linux build targets `x86_64-unknown-linux-gnu` on `ubuntu-latest`. If you
 need it to run on an older Debian release than the runner's glibc supports,

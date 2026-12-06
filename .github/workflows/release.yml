@@ -41,3 +41,30 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: meshcore-bridge-rs/meshcore-bridge-${{ matrix.target }}*
+
+  # 32-bit Windows 7 build. Stable Rust's std needs Windows 10, so this uses
+  # the Tier-3 i686-win7-windows-gnu target, which requires nightly and
+  # build-std, cross-compiled from Linux with the 32-bit MinGW toolchain.
+  build-win7-i686:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: meshcore-bridge-rs
+    env:
+      TARGET: i686-win7-windows-gnu
+      CARGO_TARGET_I686_WIN7_WINDOWS_GNU_LINKER: i686-w64-mingw32-gcc-win32
+      CC_i686_win7_windows_gnu: i686-w64-mingw32-gcc-win32
+      AR_i686_win7_windows_gnu: i686-w64-mingw32-ar
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-i686-win32
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - name: Build
+        run: cargo +nightly build --release --target $TARGET -Z build-std=std,panic_abort
+      - name: Rename and strip binary
+        run: |
+          i686-w64-mingw32-strip -o "meshcore-bridge-$TARGET.exe" \
+            "target/$TARGET/release/meshcore-bridge.exe"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: meshcore-bridge-rs/meshcore-bridge-i686-win7-windows-gnu.exe
