@@ -1,6 +1,6 @@
 [package]
 name = "meshcore-bridge"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 description = "HTTP bridge between Response Creator and a MeshCore radio, ported from meshcore_bridge.py"
 license = "MIT"
