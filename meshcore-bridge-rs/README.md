@@ -54,8 +54,8 @@ executable, updated after every successful connect); otherwise the first
 detected serial port. The HTTP server starts and stays up even if the radio
 fails to connect. Switch ports at runtime with `POST /api/connect`.
 
-The default browser is opened at `http://localhost:<port>` when the server
-starts; pass `--no-browser` to suppress this. `--logging verbose` mirrors the
+The bridge does not open a browser; open Response_Creator.html yourself.
+(`--no-browser` is still accepted but has no effect.) `--logging verbose` mirrors the
 Python script's verbose flag.
 
 ## HTTP API

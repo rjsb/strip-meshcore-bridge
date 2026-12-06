@@ -39,8 +39,8 @@ struct Args {
     device: Option<String>,
     #[arg(long, value_enum, default_value_t = LogLevel::Normal)]
     logging: LogLevel,
-    /// Don't open the browser when the HTTP server starts
-    #[arg(long)]
+    /// Accepted for compatibility with older launch scripts; has no effect.
+    #[arg(long, hide = true)]
     no_browser: bool,
 }
 
@@ -124,40 +124,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
     let url = format!("http://localhost:{}", args.port);
     log(&format!("Meshcore Bridge on {url}"));
-    if !args.no_browser {
-        open_browser(&url);
-    }
     axum::serve(listener, app).await?;
 
     Ok(())
-}
-
-/// Best-effort: open `url` in the default browser. Failure is logged only.
-fn open_browser(url: &str) {
-    use std::process::{Command, Stdio};
-    let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = Command::new("cmd");
-        c.args(["/C", "start", "", url]);
-        c
-    } else if cfg!(target_os = "macos") {
-        let mut c = Command::new("open");
-        c.arg(url);
-        c
-    } else {
-        let mut c = Command::new("xdg-open");
-        c.arg(url);
-        c
-    };
-    let spawned = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-    match spawned {
-        // Reap the launcher so it doesn't linger as a zombie.
-        Ok(mut child) => {
-            std::thread::spawn(move || child.wait());
-        }
-        Err(e) => log(&format!("Could not open browser ({e}); visit {url} manually")),
-    }
 }
