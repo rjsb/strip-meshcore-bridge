@@ -23,7 +23,7 @@ jobs:
       run:
         working-directory: meshcore-bridge-rs
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup target add ${{ matrix.target }}
       - if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get install -y musl-tools
@@ -38,7 +38,7 @@ jobs:
           if [ "${{ matrix.os }}" = "windows-latest" ]; then EXT=".exe"; fi
           cp "target/${{ matrix.target }}/release/meshcore-bridge${EXT}" \
              "meshcore-bridge-${{ matrix.target }}${EXT}"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: meshcore-bridge-rs/meshcore-bridge-${{ matrix.target }}*
 
@@ -56,7 +56,7 @@ jobs:
       CC_i686_win7_windows_gnu: i686-w64-mingw32-gcc-win32
       AR_i686_win7_windows_gnu: i686-w64-mingw32-ar
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-i686-win32
       - run: rustup toolchain install nightly --profile minimal --component rust-src
       - name: Build
@@ -65,6 +65,6 @@ jobs:
         run: |
           i686-w64-mingw32-strip -o "meshcore-bridge-$TARGET.exe" \
             "target/$TARGET/release/meshcore-bridge.exe"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: meshcore-bridge-rs/meshcore-bridge-i686-win7-windows-gnu.exe
